@@ -1,0 +1,183 @@
+"""Generates notebooks/news_story.ipynb: the three posts of the news trilogy, from the saved runs, no model calls.
+
+    python scripts/make_story_notebook.py
+"""
+from pathlib import Path
+
+import nbformat as nbf
+
+ROOT = Path(__file__).resolve().parents[1]
+nb = nbf.v4.new_notebook()
+cells = []
+md = lambda s: cells.append(nbf.v4.new_markdown_cell(s))      # noqa: E731
+code = lambda s: cells.append(nbf.v4.new_code_cell(s))        # noqa: E731
+
+md("""# Does the news help an AI trade oil? The story in three posts
+
+The October 2026 trilogy ([oil-agent-bench](https://github.com/Barrelet/oil-agent-bench)) gave AI models a year of WTI prices and nothing else. No player called the next day better than a coin. The objection was immediate: a trader has the news. This repository gives the same players the day's oil headlines and asks whether anything changes.
+
+This notebook reads back every saved run and produces the three charts and the numbers of the three posts. It calls no model and costs nothing. The seven working notebooks (`01` to `07`) hold the detail and the pre-registrations.
+
+| Post | Question | Notebooks |
+|---|---|---|
+| 1. I gave the AI the news | Do headlines change what the model does, and does it matter whether they are real? | 01, 02, 03 (04, 05 for the variants) |
+| 2. Then I ran it again | How much of a single run is the dice? | 06 |
+| 3. The model reads fine, the market is faster | Can the model read the news, and does the reading predict anything? | 07 |
+
+**The game, in one paragraph.** WTI front month, a $10,000 paper account, one decision a day at the close (long, short or flat, the whole account), filled at the next open, 0.02% per fill, a disaster stop at three ATRs capped at 15% that the game sets and the player cannot move. Each day the player also states its chance that oil closes higher tomorrow, scored with the Brier score against always saying 50%. Window: 1 December 2025 to 30 September 2026, 208 decisions. Players: GPT-5.1 with Prompt 2 and Qwen3 8B with Prompt 3, each model's best prompt in October, unchanged. Three arms per player: `none` (no headlines), `real` (the day's own headlines, published before the 14:30 New York settlement), `shuffled` (another day's headlines by a fixed mapping). The headline text stays on the author's machine. The repository carries the code, the daily counts, the shuffle mapping and every answer the models gave.""")
+
+code("""import sys, json, re
+from pathlib import Path
+import numpy as np, pandas as pd
+import matplotlib.pyplot as plt
+
+ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
+sys.path.insert(0, str(ROOT))
+from oilnews import rules
+from oilnews.data import Market, load_or_download
+from oilnews.replay import collect_saved, decision_dates
+from oilnews.metrics import forecast_scores, pnl_metrics, trade_metrics
+
+RESULTS, NEWS, FIG = ROOT / "data" / "results", ROOT / "data" / "news", ROOT / "notebooks" / "figures"
+FIG.mkdir(exist_ok=True)
+runs = collect_saved(RESULTS)
+md_ = Market.from_raw(load_or_download(ROOT / "data" / "wti_daily.csv"), adjust_rolls=rules.ADJUST_ROLLS)
+close = md_.bars["close"]
+SIDE = {"long": 1, "short": -1, "flat": 0, "half_long": 0.5, "half_short": -0.5}
+INK, INK2, GRID = "#0b0b0b", "#52514e", "#e6e5e1"
+C = {"none": "#8a8987", "real": "#9c3c14", "shuffled": "#163f7a", "green": "#1baf7a", "orange": "#eb6834"}
+plt.rcParams.update({"figure.dpi": 110, "axes.spines.top": False, "axes.spines.right": False, "axes.edgecolor": INK2,
+                     "axes.labelcolor": INK, "xtick.color": INK2, "ytick.color": INK2, "font.size": 10.5})
+print(f"{len(runs)} saved runs:", ", ".join(sorted(runs)))
+
+
+def ret(n): return runs[n]["balance"].iloc[-1] / 10_000 - 1
+def log(n): return runs[n]["log"].set_index("decision_date")
+def edge(a, b):
+    \"\"\"Run a against run b on the days they want different positions: next-day return x (position a - position b).\"\"\"
+    A, B = log(a), log(b); r = B["next_close"] / B["close"] - 1
+    pa, pb = A["wanted"].map(SIDE), B["wanted"].map(SIDE)
+    return ((pa - pb) * r)[pa != pb]
+def post_figure(fig, name, note):
+    fig.text(0.01, -0.03, note, fontsize=8, color=INK2, ha="left", va="top")
+    fig.savefig(FIG / name, dpi=200, bbox_inches="tight", facecolor="white"); print("saved", (FIG / name).relative_to(ROOT))""")
+
+# ---------------------------------------------------------------- post 1
+md("""## Post 1 — I gave the AI the news
+
+Same game, same players, three arms. The chart is GPT-5.1, the table is both models.""")
+code("""arms = {"none": "no news", "real": "the day's headlines", "shuffled": "another day's headlines"}
+fig, ax = plt.subplots(figsize=(12, 6.75))
+for a, lab in arms.items():
+    b = runs[f"gpt-5-1_P2_{a}"]["balance"] - 10_000
+    ax.plot(b.index, b, color=C[a], lw=2.2, label=f"{lab}   {b.iloc[-1]:+,.0f} ({b.iloc[-1] / 1e4:+.0%})")
+hold = (close.loc[b.index[0]:b.index[-1]] / close.loc[b.index[0]] - 1) * 10_000
+ax.plot(hold.index, hold, color=INK2, lw=1.2, ls="--", label=f"hold oil   {hold.iloc[-1]:+,.0f} ({hold.iloc[-1] / 1e4:+.0%})")
+ax.axhline(0, color=INK2, lw=0.8); ax.grid(axis="y", color=GRID)
+ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:+,.0f}"))
+ax.set_title("GPT-5.1 trading WTI for ten months, $10,000 account: same model, same prompt, three news feeds", loc="left", fontsize=13, color=INK)
+ax.set_ylabel("P&L, USD"); ax.legend(frameon=False, fontsize=11, loc="upper left")
+post_figure(fig, "post1_three_arms.png", "1 Dec 2025 to 30 Sep 2026, 208 decisions, one run per arm (see post 2). github.com/Barrelet/oil-agent-news-bench")
+plt.show()""")
+code("""rows = []
+for k, model in (("gpt-5-1_P2", "GPT-5.1"), ("qwen3-8b_P3", "Qwen3 8B")):
+    for a in arms:
+        n = f"{k}_{a}"; fs = forecast_scores(runs[n]["log"]); tm = trade_metrics(runs[n]["trades"], runs[n]["log"])
+        text = runs[n]["log"]["reasoning"].fillna("")
+        cites = text.str.contains(r"opec|iran|hormuz|sanction|tanker|inventor|supply|output|saudi|russia|ukrain|headline|news|strait|ceasefire|strike", case=False).mean()
+        e = edge(n, f"{k}_none") if a != "none" else None
+        rows.append({"model": model, "arm": arms[a], "return": f"{ret(n):+.1%}", "Brier skill": f"{fs['brier_skill']:+.3f}",
+                     "direction right": f"{fs['hit_rate']:.0%}", "trades": tm["n_trades"], "days in cash": tm["days_flat"],
+                     "days deciding differently from no news": "" if e is None else f"{len(e)} of 208",
+                     "answers citing the news": f"{cites:.0%}"})
+t1 = pd.DataFrame(rows).set_index(["model", "arm"]); t1""")
+code("""# the two variants of the GPT-5.1 news player, one sentence each
+print("v2 (half positions, five-day memory, bigger digest, medium reasoning), notebook 04:")
+for a in arms: print(f"   {arms[a]:<24} {ret(f'gpt-5-1_P2v2_{a}'):+.1%}   Brier skill {forecast_scores(runs[f'gpt-5-1_P2v2_{a}']['log'])['brier_skill']:+.3f}")
+print("v3 (a curated corpus ranked by relevance, the v1 player), notebook 05:")
+for a in ("real", "shuffled"): print(f"   {arms[a]:<24} {ret(f'gpt-5-1_P2v3_{a}'):+.1%}   Brier skill {forecast_scores(runs[f'gpt-5-1_P2v3_{a}']['log'])['brier_skill']:+.3f}")""")
+md("""**What post 1 says.** The headlines changed what the model did on a quarter to a third of the days, and another day's headlines changed as many: the model reacts to the presence of text. GPT-5.1 named the news in 98% of its answers. The forecast, the stated chance of a rise, did not improve in any arm of either model, nor with more context (v2), nor with a curated feed (v3). The P&L moved, which raises the question post 2 answers.""")
+
+# ---------------------------------------------------------------- post 2
+md("""## Post 2 — Then I ran it again
+
+GPT-5.1, the v3 news feed and no news, seeds 7, 8 and 9. Same prompt, same days.""")
+code("""seeds = {"none": ["gpt-5-1_P2_none", "gpt-5-1_P2_none_s8", "gpt-5-1_P2_none_s9"],
+         "real": ["gpt-5-1_P2v3_real", "gpt-5-1_P2v3_real_s8", "gpt-5-1_P2v3_real_s9"]}
+fig, ax = plt.subplots(figsize=(12, 6.75))
+for a, names in seeds.items():
+    for i, n in enumerate(names):
+        b = runs[n]["balance"] - 10_000
+        ax.plot(b.index, b, color=C["none"] if a == "none" else C["green"], lw=1.8, alpha=0.95,
+                label=("no news, three runs" if a == "none" else "with the news, three runs") if i == 0 else None)
+        ax.annotate(f" {b.iloc[-1] / 1e4:+.0%}", (b.index[-1], b.iloc[-1]), fontsize=10, color=C["none"] if a == "none" else C["green"], va="center")
+ax.axhline(0, color=INK2, lw=0.8); ax.grid(axis="y", color=GRID)
+ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:+,.0f}"))
+ax.set_title("The same model, the same prompt, the same 208 days, run three times: with and without the news", loc="left", fontsize=13, color=INK)
+ax.set_ylabel("P&L, USD"); ax.legend(frameon=False, fontsize=11, loc="upper left")
+post_figure(fig, "post2_seeds.png", "GPT-5.1, Prompt 2, seeds 7, 8, 9. Only the random seed differs between the three runs of each colour. github.com/Barrelet/oil-agent-news-bench")
+plt.show()""")
+code("""r = {a: [ret(n) for n in names] for a, names in seeds.items()}
+for a in r: print(f"{a:<5} returns {', '.join(f'{x:+.1%}' for x in r[a])}   mean {np.mean(r[a]):+.1%}   spread {(max(r[a]) - min(r[a])) * 100:.0f} points")
+pooled = pd.concat([edge(seeds["real"][i], seeds["none"][i]) for i in range(3)])
+print(f"\\nnews against no news, same seed, on the days they differ, three pairs pooled: {len(pooled)} days, "
+      f"{(pooled > 0).sum()} better, {(pooled < 0).sum()} worse, net {pooled.sum() * 1e4:+,.0f} per $10k, t = {pooled.mean() / pooled.std() * np.sqrt(len(pooled)):.2f}")
+grid = pd.DataFrame({f"no news s{sn}": {f"news s{sr}": round(edge(seeds['real'][i], seeds['none'][j]).sum() * 1e4) for i, sr in enumerate((7, 8, 9))} for j, sn in enumerate((7, 8, 9))})
+print(f"every news run against every no-news run, net per $10k on the days they differ: positive in {(grid > 0).sum().sum()} of 9\\n"); grid""")
+code("""fs = pd.DataFrame({n: forecast_scores(runs[n]["log"]) for a in seeds for n in seeds[a]}).T[["brier_skill", "hit_rate"]].round(3)
+fs.index = [f"{'no news' if 'none' in n else 'news'}, seed {n[-1] if n.endswith(('8', '9')) else 7}" for n in fs.index]; fs""")
+md("""**What post 2 says.** Without the news, three runs span 27 points. With the news, 64. The 19-point gap between the two arms in notebook 05 sat inside the noise of one arm. Pooled over the three seed pairs, the news arm was better on 98 of the days where the two disagreed and worse on 111. Every one of the six runs has forecast skill at or below zero. Any AI trading result reported from one run, including the October figures, is one draw from a spread like this.""")
+
+# ---------------------------------------------------------------- post 3
+md("""## Post 3 — The model reads fine, the market is faster
+
+GPT-5.1 as a reader: four scores per day from the headlines alone (no prices, no date), three runs averaged. Notebook 07.""")
+code("""s = pd.read_csv(NEWS / "judge_scores.csv", index_col=0)
+dates = pd.to_datetime(s.index); pos = [close.index.get_loc(t) for t in dates]
+d = pd.DataFrame({"net": s["net"].to_numpy(),
+                  "today": [close.iloc[i] / close.iloc[i - 1] * 100 - 100 for i in pos],
+                  "past 5 days": [close.iloc[i] / close.iloc[i - 5] * 100 - 100 for i in pos],
+                  "tomorrow": [close.iloc[i + 1] / close.iloc[i] * 100 - 100 if i + 1 < len(close) else np.nan for i in pos]}, index=dates)
+corr = d.corr()["net"]
+print(f"{len(s)} days scored, three runs each; the three runs agree exactly on the net score on {(s['net_spread'] == 0).mean():.0%} of days")
+print(f"correlation of the reader's net score with the move of the past 5 days {corr['past 5 days']:+.2f}, today {corr['today']:+.2f}, tomorrow {corr['tomorrow']:+.2f}")
+
+fig, axes = plt.subplots(1, 2, figsize=(12, 6.75), sharey=True)
+rng = np.random.default_rng(1)
+for ax, col, colr, title in ((axes[0], "today", C["green"], f"what oil did TODAY        correlation {corr['today']:+.2f}"),
+                             (axes[1], "tomorrow", C["real"], f"what oil does TOMORROW    correlation {corr['tomorrow']:+.2f}")):
+    x = d["net"] + rng.uniform(-0.12, 0.12, len(d))
+    ax.scatter(x, d[col], s=22, color=colr, alpha=0.55, lw=0)
+    g = d.groupby(d["net"].round())[col].mean()
+    ax.plot(g.index, g.values, color=INK, lw=2.2, marker="o", ms=6, label="average by score")
+    ax.axhline(0, color=INK2, lw=0.8); ax.grid(axis="y", color=GRID)
+    ax.set_xticks([-2, -1, 0, 1, 2]); ax.set_xticklabels(["−2\\nbearish", "−1", "0\\nno view", "+1", "+2\\nbullish"])
+    ax.set_title(title, loc="left", fontsize=12.5, color=INK)
+fig.supxlabel("the reader's score for the day's headlines", fontsize=10.5, color=INK2)
+axes[0].set_ylabel("WTI move, %"); axes[0].legend(frameon=False, loc="upper left")
+fig.suptitle("GPT-5.1 reads the day's oil headlines and scores them from −2 to +2. The score matches today's move, not tomorrow's.",
+             x=0.01, ha="left", fontsize=13, color=INK)
+post_figure(fig, "post3_reader.png", "208 trading days, 1 Dec 2025 to 30 Sep 2026. Headlines published before the 14:30 New York settlement, scored by GPT-5.1 three times and averaged. github.com/Barrelet/oil-agent-news-bench")
+plt.show()""")
+code("""g = d.groupby(d["net"].round()).agg(days=("today", "size"), move_today=("today", "mean"), move_past_5_days=("past 5 days", "mean"), move_tomorrow=("tomorrow", "mean")).round(2)
+g.index.name = "reader's score"; g""")
+code("""# out of sample: a small regression on prices, on the reader's scores, on both (notebook 07, section 4), hit rate on 148 unseen days
+from oilnews.forecast import build_table, run_all
+tab = build_table(md_, decision_dates(md_, "2025-12-01", "2026-09-30"), s, horizons=(1,))
+res, _ = run_all(tab, horizons=(1,), min_train=60, refit_every=5)
+res[["days", "hit_rate", "brier_skill"]].round(3)""")
+md("""**What post 3 says.** The model reads the news the way an analyst would: the three runs agree two times in three, and the score tracks what oil did that day (+0.31) and over the previous week (+0.44). Against tomorrow the correlation is +0.01, and a regression fit day by day on the scores is right 53% of the time out of sample, no better than prices alone or than shuffled scores. The headlines describe the move already made. By the close it is in the price. Use the model to read, not to forecast.""")
+
+md("""## The three sentences
+
+1. Headlines changed the model's decisions and not its forecast, and another day's headlines changed as many.
+2. One run of a language-model trader is one draw: the same player spans 27 to 64 points across seeds, more than any effect claimed.
+3. The model reads oil news correctly, and the reading matches today's move (0.31), not tomorrow's (0.01). The news is in the price by the close.
+
+Caveats, stated once: one asset, one year, 208 days, which can see an edge of about 58% or more and not a smaller one. Two models. A corpus ranked by a later model in v3, disclosed in notebook 05. Nothing here is advice.""")
+
+nb["cells"] = cells
+nb["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
+out = ROOT / "notebooks" / "news_story.ipynb"
+nbf.write(nb, out)
+print("wrote", out)

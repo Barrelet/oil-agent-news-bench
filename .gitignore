@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+# secrets and local paths
+local_settings.py
+.env
+.env.*
+# prices are consumed from Yahoo Finance, never republished
+data/wti_daily.csv
+# the article text stays local; only the daily counts and the shuffle mapping are published
+data/news/news_digests*.jsonl
+# raw prompts and answers (they contain the headline text) stay local
+data/llm_cache/
+# per-run logs (positions, probabilities, the model's own words) ARE published, in data/results/
+data/results_quick/
+data/summary_quick/
+posts/
+*.docx
+data/news/judge_notes*.jsonl
+# the master corpus: article text, local only
+data/master-news-data/*.csv

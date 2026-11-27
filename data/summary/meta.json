@@ -1,0 +1,15 @@
+{
+  "first_decision": "2025-12-01",
+  "first_fill": "2025-12-02",
+  "last_mark": "2026-09-30",
+  "days": 208,
+  "window_start": "2025-12-01",
+  "window_end": "2026-09-30",
+  "versions": [
+    "v1",
+    "v2",
+    "v3",
+    "v3 seeds 8 and 9"
+  ],
+  "run_date": "2026-11-24"
+}
